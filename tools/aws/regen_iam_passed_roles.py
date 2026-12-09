@@ -58,7 +58,8 @@ names a runtime role, whose access a condition key controls instead, so it passe
 Admin's API reference and the CloudWatch user guide say a telemetry pipeline's request names its roles
 in the configuration it carries as YAML, which of that configuration's parameters name one, and the
 service each goes to by the pipeline's source type (`pipeline`), which `PassedRoles` reads from the
-configuration.
+configuration. A member holding a document whose own sentence says it may be YAML is read as YAML too
+(`documentYaml`), as Systems Manager's API reference has an SSM document's content.
 
 Only the namespaces in `NAMESPACES` are read, and in them every operation the reference lists with
 `iam:PassRole`, whether Floci serves it or not, so an operation Floci adds is checked from the
@@ -1391,6 +1392,8 @@ def entry_for(operation: str, passed_to: list[str], models: dict[str, dict],
         document = vendored_document(operation, path, models)
         if document:
             role["document"] = document
+            if vendored.get("documentYaml"):
+                role["documentYaml"] = True
         role.update(fields.get(path, {}))
         roles.append(role)
     return {"passedTo": passed_to, "roles": roles}
@@ -1581,8 +1584,8 @@ def validate(document: dict) -> list[str]:
                     if field in role]
             runbook = role.get("runbook", {"version": "v", "parameters": "p"})
             if (set(role) - {"member", "passedTo", "byName", "instanceProfile", "taskDefinition", "openApi", "payload",
-                             "pipeline", "when", "document", "heldBy", "instance", "unless", "exceptRoles",
-                             "launchTemplate", "default", "runbook"}
+                             "pipeline", "when", "document", "documentYaml", "heldBy", "instance", "unless",
+                             "exceptRoles", "launchTemplate", "default", "runbook"}
                     or not isinstance(runbook, dict) or set(runbook) - {"version", "parameters", "values"}
                     or not all(isinstance(runbook.get(key), str) and PATH_STEP_RE.fullmatch(runbook[key])
                                for key in ("version", "parameters"))
@@ -1620,6 +1623,7 @@ def validate(document: dict) -> list[str]:
                     or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", role.get("taskDefinition", "task-definition")) is None
                     or ("instanceProfile" in role and "taskDefinition" in role)
                     or role.get("payload", True) is not True
+                    or role.get("documentYaml", True) is not True or ("documentYaml" in role and "document" not in role)
                     or not isinstance(role.get("openApi", {}), dict)):
                 problems.append(f"{operation}: the role at {path} carries an unknown field")
     return problems

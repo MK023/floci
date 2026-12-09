@@ -502,6 +502,52 @@ def test_a_document_key_no_request_example_holds_for_the_value_is_refused(monkey
         f.build("svc", CHANGE_PAGES.__getitem__)
 
 
+CREATE_DOC_PAGE = API + "API_CreateDoc.html"
+DOC_VARIABLES_PAGE = GUIDE + "doc-variables.html"
+DOC_PAGES = {
+    CREATE_DOC_PAGE: api(entry("svc-CreateDoc-request-Content", "Content", "The content, in JSON or YAML format."),
+                         '<dt id="svc-CreateDoc-request-DocumentType"><b><code class="code">DocumentType</code></b>'
+                         '</dt><dd><p>The type.</p><p>Type: String</p><p>Valid Values: Command | Automation</p></dd>'),
+    DOC_VARIABLES_PAGE: guide("Variables", "<p>Constant ARN assumeRole at creation. The caller must be able to pass "
+                                           "the given assumeRole.</p>"),
+    GUIDE + "service-role.html": PAGES[GUIDE + "service-role.html"]}
+
+
+def doc_declaration(**changes) -> dict:
+    return {"operation": "CreateDoc", "member": "Content", "reads": "namesRole", "page": CREATE_DOC_PAGE,
+            "entry": "svc-CreateDoc-request-Content", "says": r"The content, in JSON or YAML format\.",
+            "document": "assumeRole",
+            "documentIn": {"page": DOC_VARIABLES_PAGE,
+                           "says": r"Constant ARN assumeRole at creation\. The caller must be able to pass the given "
+                                   r"assumeRole\."},
+            "when": {"member": "DocumentType", "value": "Automation", "entry": "svc-CreateDoc-request-DocumentType"},
+            "rolePage": GUIDE + "service-role.html", "roleSays": r"You must create a service role for your thing\.",
+            **changes}
+
+
+def test_a_document_its_member_says_may_be_yaml_is_read_as_yaml_for_the_service_its_role_page_trusts(monkeypatch):
+    # A runbook's content, JSON or YAML by its entry, names its role by assumeRole for an Automation document, a role
+    # going to the service its page's trust policy is for, though the rule reads no member named for a role.
+    monkeypatch.setattr(f, "DECLARATIONS", {"svc": (doc_declaration(),)})
+    built = f.build("svc", DOC_PAGES.__getitem__)
+    (member,) = built["members"]
+    assert member["document"] == "assumeRole" and member["documentYaml"] is True
+    assert member["when"] == {"DocumentType": "Automation"}
+    assert member["namesRole"] is True and member["trustedBy"] == ["svc.amazonaws.com"]
+    assert member["roleSentence"] == "You must create a service role for your thing."
+    assert "(documentYaml)" in built["_source"]["note"] and "(namesRole, trustedBy)" in built["_source"]["note"]
+    # A member whose sentence names JSON alone is read as JSON alone, and with no role page its role goes where the
+    # reference says.
+    pages = {**DOC_PAGES, CREATE_DOC_PAGE: DOC_PAGES[CREATE_DOC_PAGE].replace("JSON or YAML", "JSON")}
+    declared = doc_declaration(says=r"The content, in JSON format\.")
+    del declared["rolePage"], declared["roleSays"]
+    monkeypatch.setattr(f, "DECLARATIONS", {"svc": (declared,)})
+    built = f.build("svc", pages.__getitem__)
+    (member,) = built["members"]
+    assert "documentYaml" not in member and "trustedBy" not in member
+    assert "(documentYaml)" not in built["_source"]["note"]
+
+
 START_PAGE = API + "API_StartThing.html"
 VALUES_PAGE = API + "API_StaticValue.html"
 RUNBOOK_PAGE = GUIDE + "variables.html"

@@ -141,6 +141,11 @@ import java.util.regex.Pattern;
  * {@code RoleArn} or by {@code LocalRoleName}, which names the role without its path, so it is checked on
  * the ARN IAM holds the role under. The table reads both keys of a launch constraint's parameters, as the vendored
  * Service Catalog role source gives them, by the type a create names or, for an update, the constraint's own.
+ *
+ * <p>An Automation runbook's content, JSON or YAML, names the role it runs with: "Constant ARN assumeRole at creation.
+ * An authorization check is performed to verify that the calling user is permitted to pass the given assumeRole." The
+ * table reads the content's {@code assumeRole} while the document created is an Automation one, as the vendored Systems
+ * Manager role source gives it; a runbook parameter there is no role ARN, so it passes none until the runbook runs.
  */
 final class PassedRoles {
 
@@ -428,7 +433,7 @@ final class PassedRoles {
         if (!member.document().isEmpty()) {
             roles = new ArrayList<>();
             for (String value : values) {
-                JsonNode document = embeddedJson(value);
+                JsonNode document = member.documentYaml() ? document(value, "Document") : embeddedJson(value);
                 for (PassedRoleMembers.DocumentKey key : document == null ? List.<PassedRoleMembers.DocumentKey>of()
                         : member.document()) {
                     List<String> found = new ArrayList<>();
@@ -718,8 +723,8 @@ final class PassedRoles {
 
     /**
      * A document a request carries as text, JSON or YAML: an OpenAPI definition, as API Gateway takes one ("Currently,
-     * only OpenAPI definition JSON/YAML files are supported"), or a pipeline configuration; null for one that does not
-     * parse, which its operation refuses.
+     * only OpenAPI definition JSON/YAML files are supported"), a pipeline configuration, or a member the table reads
+     * as YAML too, as an SSM document's content; null for one that does not parse, which its operation refuses.
      */
     private static JsonNode document(String text, String what) {
         if (text == null || text.isBlank()) {

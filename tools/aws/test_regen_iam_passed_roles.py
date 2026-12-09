@@ -585,6 +585,24 @@ def test_a_member_holding_a_document_takes_each_key_its_entries_give(corrections
         r.entry_for("svc:PutThing", ["svc"], {"svc": m})
 
 
+def test_a_yaml_document_s_role_is_read_as_yaml_for_the_service_its_role_s_page_trusts(corrections, tmp_path):
+    # An SSM document's content, JSON or YAML, names an Automation runbook's role by assumeRole, which goes to the one
+    # of the reference's services the role's trust policy is for.
+    m = model({"CreateThing": "CreateIn"}, {"CreateIn": structure(Content="String", DocumentType="String")})
+    corrections.setattr(r, "load_models", lambda data, clients: {"svc": m})
+    entry = {"operation": "CreateThing", "member": "Content", "document": "assumeRole", "documentYaml": True,
+             "namesRole": True, "when": {"DocumentType": "Automation"}, "trustedBy": ["svc.amazonaws.com"]}
+    role_document(corrections, tmp_path, {"members": [entry]})
+    assert r.entry_for("svc:CreateThing", ["other", "svc"], {"svc": m})["roles"] == [
+        {"member": "Content", "passedTo": "svc", "when": {"DocumentType": ["Automation"]},
+         "document": {"assumeRole": False}, "documentYaml": True}]
+    # Without the trust policy, the role could go to either service the reference names.
+    role_document(corrections, tmp_path, {"members": [{key: value for key, value in entry.items()
+                                                       if key != "trustedBy"}]})
+    with pytest.raises(ValueError, match="can go to any of"):
+        r.entry_for("svc:CreateThing", ["other", "svc"], {"svc": m})
+
+
 def test_a_type_s_member_holding_a_json_value_takes_each_key_its_entries_give_by_a_nested_path(corrections, tmp_path):
     # A Marketplace change's details, as a string or as a JSON value, name an AMI's role deep in the document, for the
     # change type adding delivery options.
@@ -1168,6 +1186,10 @@ def test_a_well_formed_document_validates():
     (lambda d: d["operations"]["svc:A"]["roles"][0].update(when={"Type": ["LAUNCH"]}, heldBy=1), "unknown field"),
     (lambda d: d["operations"]["svc:A"]["roles"][0].update(document={"Role Arn": False}), "unknown field"),
     (lambda d: d["operations"]["svc:A"]["roles"][0].update(document={"RoleArn": "no"}), "unknown field"),
+    # Only a document is read as YAML.
+    (lambda d: d["operations"]["svc:A"]["roles"][0].update(documentYaml=True), "unknown field"),
+    (lambda d: d["operations"]["svc:A"]["roles"][0].update(document={"RoleArn": False}, documentYaml=False),
+     "unknown field"),
     (lambda d: d["operations"]["svc:A"]["roles"][0].update(instance=True, instanceProfile=True), "unknown field"),
     (lambda d: d["operations"]["svc:A"]["roles"][0].update(unless=["b", "a"]), "unknown field"),
     (lambda d: d["operations"]["svc:A"]["roles"][0].update(exceptRoles=[]), "unknown field"),

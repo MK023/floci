@@ -64,7 +64,11 @@ reference cannot:
   cannot modify PermissionModel if there are stack instances associated with your stack set").
 - A member holding a JSON document one of whose keys names a role (`document`): a CloudWatch Logs subscription
   filter policy's "RoleArn The ARN of an IAM role that grants CloudWatch Logs permissions to deliver ingested log
-  events to the destination stream", and a Service Catalog launch constraint's `RoleArn` and `LocalRoleName`.
+  events to the destination stream", and a Service Catalog launch constraint's `RoleArn` and `LocalRoleName`. A
+  document its member's own sentence says may be YAML is read as YAML too (`documentYaml`), as an SSM document's
+  content: "The content for the new SSM document in JSON or YAML format", whose Automation runbook's constant
+  `assumeRole` the Automation variables page says the request is checked for ("Constant ARN assumeRole at creation. An
+  authorization check is performed to verify that the calling user is permitted to pass the given assumeRole").
 - A member naming a role only when another member of the request holds a value its entry lists (`when`), as
   SetTopicAttributes' `AttributeValue` does when its `AttributeName` is one of the delivery status roles the
   AttributeName entry lists ("HTTPSuccessFeedbackRoleArn – Indicates successful message delivery status"), and, on
@@ -75,7 +79,9 @@ reference cannot:
   ARN of the IAM role that grants access to the S3 bucket where you want to store your audit logs."
 - The service a member's role goes to, where the reference passes an operation's roles to several (`trustedBy`): the
   service principals the trust policies on the guide's page of that role name ("Create the CodePipeline service role
-  (CLI)", `"Service": "codepipeline.amazonaws.com"`).
+  (CLI)", `"Service": "codepipeline.amazonaws.com"`), for a member the rule reads or one it does not (`namesRole` with
+  the role's page), as an Automation runbook's assumeRole goes to the service its page's trust policy names ("Use the
+  following procedure to create a service role (or assume role) for Systems Manager Automation").
 - A service the reference passes a namespace's roles to that serves its preview environment at an endpoint of its own
   (`previews`): "To create an instance in the Database Preview Environment using the RDS API or the AWS CLI, use the
   following endpoint. rds-preview.us-east-2.amazonaws.com". The endpoint is the service's name, a Region and
@@ -746,6 +752,19 @@ DECLARATIONS: dict[str, tuple[dict, ...]] = {
                                                     r"workflow\."),
                      "parameters": ("Parameters", r"The key-value map of execution parameters, which were supplied "
                                                   r"when calling StartChangeRequestExecution ?\.")}},
+        # An Automation runbook's content names, as a constant ARN, the role it runs with, which creating the runbook is
+        # checked for; its trust policy is for Systems Manager.
+        {"operation": "CreateDocument", "member": "Content", "reads": "namesRole",
+         "page": SSM + "API_CreateDocument.html", "entry": "systemsmanager-CreateDocument-request-Content",
+         "says": r"The content for the new SSM document in JSON or YAML format\.", "document": "assumeRole",
+         "documentIn": {"page": RUNBOOK["page"],
+                        "says": r"Constant ARN assumeRole at creation\. An authorization check is performed to verify "
+                                r"that the calling user is permitted to pass the given assumeRole ?\."},
+         "when": {"member": "DocumentType", "value": "Automation",
+                  "entry": "systemsmanager-CreateDocument-request-DocumentType"},
+         "rolePage": SSM_GUIDE + "automation-setup-iam.html",
+         "roleSays": r"Use the following procedure to create a service role \(or assume role ?\) for Systems Manager "
+                     r"Automation\."},
         # The Default Host Management Configuration's setting names the role EC2 instances are managed with, by name.
         {"operation": "UpdateServiceSetting", "member": "SettingValue", "reads": "namesRole",
          "page": SSM + "API_UpdateServiceSetting.html", "entry": "systemsmanager-UpdateServiceSetting-request-SettingValue",
@@ -944,6 +963,10 @@ def read_member(declared: dict, fetch) -> dict:
         if re.search(r"(?<![A-Za-z0-9_])" + re.escape(key) + r"(?![A-Za-z0-9_])", named) is None:
             raise ValueError(f"{url}'s sentence {named!r} does not name the key {key}")
         found["document"] = declared["document"]
+        # A document the member's own sentence says may be YAML is read as YAML too, as an SSM document's content is:
+        # "The content for the new SSM document in JSON or YAML format".
+        if re.search(r"\bYAML\b", said.group(0)):
+            found["documentYaml"] = True
     if "unless" in declared:
         # The member names nothing while the request names another member a page says overrides what it takes, as a
         # launch configuration made from an instance takes the instance's profile unless it names one itself.
@@ -1012,7 +1035,9 @@ def read_member(declared: dict, fetch) -> dict:
         shown = description(page, guide["page"], guide["entry"]) if "entry" in guide else text(body(page))
         pattern = guide["says"].format(**{name: re.escape(value) for name, value in said.groupdict().items()})
         found.update({"guidePage": guide["page"], "guideSentence": sentence(pattern, shown, guide["page"]).group(0)})
-    if declared["reads"] in ("trustedBy", "namesTaskDefinition"):
+    if declared["reads"] in ("trustedBy", "namesTaskDefinition") or "rolePage" in declared:
+        # The services the role goes to, by the trust policies of its page: a member the rule reads by its name, one
+        # naming a task definition, or one the rule does not read, as an Automation runbook's assumeRole.
         page = fetch(declared["rolePage"])
         title = re.search(r"<title>(?P<title>.*?)</title>", page, re.S)
         title = text(title.group("title")) if title else ""
@@ -1240,6 +1265,12 @@ def build(namespace: str, fetch) -> dict:
     if any("documentPage" in member for member in members):
         built["_source"]["note"] += (" A key deep in the document is named by the last step of its path, in the "
                                      "sentence of a page describing the document (documentPage, documentSentence).")
+    if any(member.get("namesRole") and "trustedBy" in member for member in members):
+        built["_source"]["note"] += (" A member naming a role the rule does not read may give the services its role "
+                                     "goes to the same way (namesRole, trustedBy).")
+    if any(member.get("documentYaml") for member in members):
+        built["_source"]["note"] += (" A document the member's own sentence says may be YAML is read as YAML too "
+                                     "(documentYaml).")
     if any("when" in member for member in members):
         built["_source"]["note"] += (" A member naming a role only when another member of the request, or of the "
                                      "structure holding it, holds the value its entry lists (when), or a guide's "

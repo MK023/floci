@@ -207,6 +207,40 @@ class PassedRolesTest {
     }
 
     @Test
+    void creatingAnAutomationRunbookPassesTheConstantRoleItsJsonOrYamlContentAssumes() {
+        // "Constant ARN assumeRole at creation. An authorization check is performed to verify that the calling user is
+        // permitted to pass the given assumeRole", in the content as JSON or as YAML.
+        String json = "{\"schemaVersion\":\"0.3\",\"assumeRole\":\"" + ROLES + "automation\",\"mainSteps\":[]}";
+        String yaml = """
+                schemaVersion: '0.3'
+                assumeRole: '%1$sautomation'
+                mainSteps: []
+                """.formatted(ROLES);
+        for (String content : List.of(json, yaml)) {
+            assertEquals(List.of(passed("automation", "ssm.amazonaws.com")),
+                    PassedRoles.of("ssm:CreateDocument", createDocument(content, "Automation"), LOOKUPS), content);
+        }
+        // A runbook parameter is resolved when the automation starts, and another type of document assumes no role.
+        assertEquals(List.of(), PassedRoles.of("ssm:CreateDocument",
+                createDocument(yaml.replace(ROLES + "automation", "{{ AutomationAssumeRole }}"), "Automation"),
+                LOOKUPS));
+        assertEquals(List.of(), PassedRoles.of("ssm:CreateDocument", createDocument(yaml, "Command"), LOOKUPS));
+        assertEquals(List.of(), PassedRoles.of("ssm:CreateDocument", createDocument(yaml, null), LOOKUPS));
+        // A document the table reads as JSON alone stays so: a launch constraint's parameters are JSON.
+        assertEquals(List.of(), PassedRoles.of("servicecatalog:CreateConstraint",
+                json(constraint("LAUNCH", "RoleArn: " + ROLES + "launch")), LOOKUPS));
+    }
+
+    /** A CreateDocument request for the content and type given; one naming no type for a null type. */
+    private static ContainerRequestContext createDocument(String content, String type) {
+        ObjectNode body = JacksonConfig.jsonMapper().createObjectNode().put("Name", "runbook").put("Content", content);
+        if (type != null) {
+            body.put("DocumentType", type);
+        }
+        return json(body.toString());
+    }
+
+    @Test
     void aDaemonPassesItsDaemonTaskDefinitionsRolesNeverATaskDefinitionsOfTheSameName() {
         for (String operation : List.of("ecs:CreateDaemon", "ecs:UpdateDaemon")) {
             assertEquals(List.of(passed("daemon-execution", ECS_TASKS)), PassedRoles.of(operation,
