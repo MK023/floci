@@ -199,7 +199,11 @@ Beyond the members' names, botocore's shapes and documentation say what a member
   `attributes[].targetId`, beside `targetType`, on the container instance it names);
 - a member whose documentation says its service uses its default for a request leaving it out ("If you do not
   specify a cluster, the default cluster is assumed") names that default then (`defaults`), when it fills the one
-  variable of that type's format, rather than naming nothing.
+  variable of that type's format, rather than naming nothing;
+- a member the vendored API reference of its namespace (`OMITTED_SOURCES`) says a request may leave out, acting then
+  on a default of the type it fills ("If you omit projectIdentifier or specify default, this includes permission on
+  the default project for your account"), names for such a request the resource whose variable holds the value the
+  page says leaving it out stands for (`fixed`, `when`): Bedrock's `project/default`.
 A URI or query member can carry the same name-or-ARN alternative as a body member. An integer shape
 whose name matches an otherwise unfilled ARN variable (optionally ending in `Number`) supplies that variable, and a
 label of a REST path holding an integer fills a variable as a string member does, whatever its shape is named
@@ -371,6 +375,7 @@ import fetch_apigateway_arn_formats
 import fetch_apigateway_tag_inheritance
 import fetch_athena_glue_ddl_permissions
 import fetch_backup_arn_formats
+import fetch_bedrock_runtime_required_actions
 import fetch_codeartifact_permissions
 import fetch_dms_arn_formats
 import fetch_dms_tag_keys
@@ -3955,6 +3960,9 @@ def entry_for(operation: str, upstream: dict, formats: dict[str, str], models: d
             resources = authorized_against_resources(upstream["action"], resources, source["authorizedAgainst"])
         if source is not None and "arnExamples" in source:
             resources = with_empty_variables(resources, source["arnExamples"], formats)
+        omitted = omitted_members(operation)
+        if omitted:
+            resources = with_omitted_values(operation, resources, omitted)
         if source is not None and "partiql" in source:
             each = item_resources(operation, item_actions(source, namespace_of(operation)), known, formats, models) \
                 or statement_resources(operation, source, known, formats, models)
@@ -4893,9 +4901,69 @@ def with_empty_variables(resources: list[dict], examples: list[dict], formats: d
         for variable in sorted(empty.get(resource.get("type", ""), set())):
             member = (resource.get("fill") or {}).get(variable)
             if member is not None and resource.get("unless") == {member: [None]}:
-                found.append({**{key: value for key, value in resource.items() if key not in ("fill", "unless")},
-                              "fill": {key: value for key, value in resource["fill"].items() if key != variable},
-                              "fixed": {variable: ""}, "when": {member: [None]}})
+                found.append(_left_out(resource, variable, ""))
+    return found
+
+
+def _left_out(resource: dict, variable: str, value: str) -> dict:
+    """The resource for a request leaving out the member filling its variable, the variable holding `value` instead
+    (`fixed`), named only then (`when`)."""
+    member = resource["fill"][variable]
+    return {**{key: kept for key, kept in resource.items() if key not in ("fill", "unless")},
+            "fill": {key: path for key, path in resource["fill"].items() if key != variable},
+            "fixed": {**resource.get("fixed", {}), variable: value}, "when": {member: [None]}}
+
+
+# The namespaces whose API reference says, beside what an operation requires permission for, what a request leaving a
+# member out acts on: Bedrock Runtime's Converse page, "If you omit projectIdentifier or specify default, this
+# includes permission on the default project for your account". tools/aws/fetch_bedrock_runtime_required_actions.py
+# vendors the sentence with the member, the value it stands for and the type it names, and `with_omitted_values`
+# reads it.
+OMITTED_SOURCES = {"bedrock": fetch_bedrock_runtime_required_actions.OUTPUT}
+OMITTED_FETCHERS = {"bedrock": fetch_bedrock_runtime_required_actions}
+
+
+def omitted_members(operation: str) -> list[dict]:
+    """What the operation's namespace's vendored API reference says a request of it leaving a member out acts on
+    (`OMITTED_SOURCES`), each sentence read again in the wording its fetcher takes."""
+    namespace, name = operation.split(":", 1)
+    source = OMITTED_SOURCES.get(namespace)
+    if source is None:
+        return []
+    found = [row for row in json.loads(source.read_text(encoding="utf-8")).get("omitted", [])
+             if row["operation"] == name]
+    for row in found:
+        said = OMITTED_FETCHERS[namespace].OMITTED_RE.match(row["sentence"])
+        if said is None or said.groupdict() != {key: row[key] for key in ("member", "value", "type")}:
+            raise ValueError(f"{operation}: the vendored sentence '{row['sentence']}' does not say what a request "
+                             f"leaving {row['member']} out acts on")
+    return found
+
+
+def with_omitted_values(operation: str, resources: list[dict], omitted: list[dict]) -> list[dict]:
+    """The resources, each of a type the vendored API reference says a request leaving out the member filling its
+    variable acts on the default of, followed by the same resource with the variable the value the page says leaving
+    it out stands for, for a request leaving it out (`fixed`, `when`): "If you omit projectIdentifier or specify
+    default, this includes permission on the default project for your account", so a Converse naming no project is on
+    the account's `project/default`. Only a resource the member alone fills, or named only when the request gives it
+    (`unless`), is read so; a sentence naming a member no such resource of its type is filled from is refused."""
+    found = []
+    read = set()
+    for resource in resources:
+        found.append(resource)
+        fill = resource.get("fill") or {}
+        for at, row in enumerate(omitted):
+            variables = [variable for variable, member in fill.items() if member == row["member"]]
+            if (resource.get("type") == row["type"] and len(variables) == 1
+                    and (len(fill) == 1 or resource.get("unless") == {row["member"]: [None]})
+                    and not {"when", "find", "default", "defaults"} & set(resource)):
+                found.append(_left_out(resource, variables[0], row["value"]))
+                read.add(at)
+    for at, row in enumerate(omitted):
+        if at not in read:
+            raise ValueError(f"{operation}: the vendored API reference says a request leaving out {row['member']} "
+                             f"acts on the default {row['type']}, but the rules read no {row['type']} the member "
+                             f"alone names")
     return found
 
 
@@ -7251,6 +7319,7 @@ def main(argv: list[str] | None = None) -> int:
             # A call of its own: DMS has an ARN format source too, which one dict of both would lose.
             untrue += verify_sources(TAG_KEY_FORMAT_SOURCES, TAG_KEY_FORMAT_FETCHERS)
             untrue += verify_sources(OWNER_ACCOUNT_SOURCES, OWNER_ACCOUNT_FETCHERS)
+            untrue += verify_sources(OMITTED_SOURCES, OMITTED_FETCHERS)
             untrue += verify_required_type_source()
         except OSError as e:
             print(f"error: {e}", file=sys.stderr)

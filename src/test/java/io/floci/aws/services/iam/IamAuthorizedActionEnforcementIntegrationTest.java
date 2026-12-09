@@ -24,9 +24,10 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 
 /**
- * Operations AWS authorizes as an action of another name are checked as that action, on the Query
- * and JSON paths alike: a batch call needs the single-item permission AWS documents, and a policy
- * naming the batch operation, which is no IAM action, grants nothing.
+ * Operations AWS authorizes as an action of another name are checked as that action, on the Query,
+ * JSON and REST paths alike: a batch call needs the single-item permission AWS documents, Bedrock's
+ * Converse the InvokeModel permission, and a policy naming the operation, which is no IAM action,
+ * grants nothing.
  */
 @QuarkusTest
 @TestProfile(IamEnforcementProfile.class)
@@ -166,6 +167,65 @@ class IamAuthorizedActionEnforcementIntegrationTest {
                 .body(containsString("budgets:ModifyBudget"));
     }
 
+    @Test
+    void converseIsGrantedByInvokeModelAndConverseStreamByInvokeModelWithResponseStream() {
+        String invoker = userAllowed("bedrock:InvokeModel");
+        converse(invoker, "converse").statusCode(200);
+        // ConverseStream is checked as the streaming action, which InvokeModel does not grant.
+        converse(invoker, "converse-stream")
+                .statusCode(403)
+                .body("__type", equalTo("AccessDeniedException"))
+                .body(containsString("bedrock:InvokeModelWithResponseStream"));
+
+        String streamer = userAllowed("bedrock:InvokeModelWithResponseStream");
+        converse(streamer, "converse-stream").statusCode(200);
+        converse(streamer, "converse")
+                .statusCode(403)
+                .body(containsString("bedrock:InvokeModel"));
+    }
+
+    @Test
+    void aPolicyNamingConverseGrantsNothing() {
+        // The Service Reference publishes no bedrock:Converse or bedrock:ConverseStream action.
+        String accessKeyId = userWithPolicy("""
+                {"Version":"2012-10-17","Statement":[
+                  {"Effect":"Allow","Action":["bedrock:Converse","bedrock:ConverseStream"],"Resource":"*"}
+                ]}""");
+
+        converse(accessKeyId, "converse")
+                .statusCode(403)
+                .body("__type", equalTo("AccessDeniedException"))
+                .body(containsString("bedrock:InvokeModel"));
+        converse(accessKeyId, "converse-stream")
+                .statusCode(403)
+                .body(containsString("bedrock:InvokeModelWithResponseStream"));
+    }
+
+    @Test
+    void converseNamingNoProjectIsCheckedOnTheAccountsDefaultProject() {
+        // The API reference: "If you omit projectIdentifier or specify default, this includes permission on the
+        // default project for your account."
+        String accessKeyId = userWithPolicy("""
+                {"Version":"2012-10-17","Statement":[
+                  {"Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],
+                   "Resource":"*"},
+                  {"Effect":"Deny","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],
+                   "Resource":"arn:aws:bedrock:*:%s:project/default"}
+                ]}""".formatted(ACCOUNT_ID));
+
+        converse(accessKeyId, "converse")
+                .statusCode(403)
+                .body("__type", equalTo("AccessDeniedException"))
+                .body(containsString("project/default"));
+        converse(accessKeyId, "converse-stream")
+                .statusCode(403)
+                .body(containsString("project/default"));
+        converseInProject(accessKeyId, "default")
+                .statusCode(403)
+                .body(containsString("project/default"));
+        converseInProject(accessKeyId, "proj_other").statusCode(200);
+    }
+
     private String createTable() {
         String table = "authorized-" + UUID.randomUUID();
         dynamoDb(ACCOUNT_ID, "CreateTable", """
@@ -245,6 +305,26 @@ class IamAuthorizedActionEnforcementIntegrationTest {
                 .body(body)
         .when()
                 .post("/")
+        .then();
+    }
+
+    private static ValidatableResponse converse(String accessKeyId, String operationPath) {
+        return converse(accessKeyId, operationPath, "");
+    }
+
+    private static ValidatableResponse converseInProject(String accessKeyId, String project) {
+        return converse(accessKeyId, "converse", ", \"projectIdentifier\": \"%s\"".formatted(project));
+    }
+
+    private static ValidatableResponse converse(String accessKeyId, String operationPath, String members) {
+        return given()
+                .header("Authorization", auth(accessKeyId, "bedrock"))
+                .contentType("application/json")
+                .body("""
+                        {"messages": [{"role": "user", "content": [{"text": "hi"}]}]%s}
+                        """.formatted(members))
+        .when()
+                .post("/model/anthropic.claude-3-haiku-20240307-v1:0/" + operationPath)
         .then();
     }
 

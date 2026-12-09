@@ -4876,6 +4876,37 @@ def test_an_example_arn_with_a_variable_empty_names_it_empty_for_a_request_leavi
                                   REPOSITORIES) == [package]
 
 
+OMITTED_PROJECT = {"operation": "Converse", "sentence": "If you omit projectIdentifier or specify default, this "
+                                                        "includes permission on the default project for your account.",
+                   "member": "projectIdentifier", "value": "default", "type": "project"}
+
+
+def test_a_member_the_api_reference_says_a_request_may_leave_out_names_the_default_it_stands_for():
+    project = {"type": "project", "fill": {"ResourceId": "projectIdentifier"}, "apis": ["rest-json/2023-09-30"]}
+    endpoint = {"type": "bedrock-marketplace-model-endpoint", "fill": {}, "apis": ["rest-json/2023-09-30"]}
+    assert r.with_omitted_values("bedrock:Converse", [endpoint, project], [OMITTED_PROJECT]) == [endpoint, project, {
+        "type": "project", "apis": ["rest-json/2023-09-30"], "fill": {}, "fixed": {"ResourceId": "default"},
+        "when": {"projectIdentifier": [None]}}]
+    # A sentence naming a member no resource of its type is filled from alone is refused, not dropped.
+    with pytest.raises(ValueError, match="read no project the member alone names"):
+        r.with_omitted_values("bedrock:Converse", [endpoint], [OMITTED_PROJECT])
+    with pytest.raises(ValueError, match="read no project the member alone names"):
+        r.with_omitted_values("bedrock:Converse", [dict(project, fill={"ResourceId": "projectIdentifier",
+                                                                       "Other": "other"})], [OMITTED_PROJECT])
+
+
+def test_the_vendored_sentence_on_a_member_left_out_is_read_again_as_its_fetcher_reads_it(tmp_path, monkeypatch):
+    source = tmp_path / "omitted.json"
+    monkeypatch.setitem(r.OMITTED_SOURCES, "bedrock", source)
+    source.write_text(json.dumps({"omitted": [OMITTED_PROJECT]}))
+    assert r.omitted_members("bedrock:Converse") == [OMITTED_PROJECT]
+    assert r.omitted_members("bedrock:ConverseStream") == []
+    assert r.omitted_members("sqs:SendMessage") == []
+    source.write_text(json.dumps({"omitted": [dict(OMITTED_PROJECT, value="proj_1")]}))
+    with pytest.raises(ValueError, match="does not say what a request leaving projectIdentifier out acts on"):
+        r.omitted_members("bedrock:Converse")
+
+
 ACCELERATOR = "arn:${Partition}:globalaccelerator::${Account}:accelerator/${ResourceId}"
 LISTENER = "arn:${Partition}:globalaccelerator::${Account}:accelerator/${ResourceId}/listener/${ListenerId}"
 ENDPOINT_GROUP = ("arn:${Partition}:globalaccelerator::${Account}:accelerator/${ResourceId}/listener/${ListenerId}"
